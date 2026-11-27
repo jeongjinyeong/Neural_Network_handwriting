@@ -34,7 +34,14 @@ class ReLU:
         주의: 입력 배열 x를 직접 수정하지 마세요. 복사한 배열을 수정해 반환합니다.
         """
         # TODO 1: x <= 0 인 위치를 self.mask에 저장하세요. (backward에서 사용합니다)
+        # self.mask는 x의 음수 부분을 저장한 배열
+        self.mask = (x <= 0)
         # TODO 2: x를 복사한 뒤 mask 위치를 0으로 만들어 반환하세요.
+        out = x.copy()
+        out[self.mask] = 0
+        
+        return out
+        # return np.maximum(0, x)
         raise NotImplementedError("ReLU.forward를 구현하세요.")
 
     def backward(self, dout):
@@ -46,6 +53,12 @@ class ReLU:
             ReLU 입력에 대한 gradient. forward 때 x <= 0이었던 위치는 0입니다.
 
         생각해 볼 점: 왜 forward의 mask를 그대로 재사용할 수 있을까요?
+        
+        # 내 생각: self.mask는 x에서 음수인 원소를 0으로 바꾼 배열, 아무리 계산해도 x의 원소들의 위치가 바뀌진 않으니까
         """
         # TODO: forward에서 저장한 self.mask를 이용해 gradient가 흐를 위치만 남기세요.
+        dx = dout.copy()
+        dx[self.mask] = 0
+        
+        return dx
         raise NotImplementedError("ReLU.backward를 구현하세요.")
