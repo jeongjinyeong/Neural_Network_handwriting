@@ -46,6 +46,8 @@ class SGD:
         # TODO: params의 모든 key에 대해 gradient 반대 방향으로 제자리 갱신하세요.
         for key in params.keys():
             params[key] -= self.lr * grads[key]
+            
+        # print("update 완료")
         # raise NotImplementedError("SGD.update를 구현하세요.")
 
 

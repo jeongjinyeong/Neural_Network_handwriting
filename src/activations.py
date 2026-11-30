@@ -40,6 +40,9 @@ class ReLU:
         out = x.copy()
         out[self.mask] = 0
         
+        # print("ReLU.forward()에서 x.shape")
+        # print(x.shape)
+        
         return out
         # return np.maximum(0, x)
         raise NotImplementedError("ReLU.forward를 구현하세요.")
@@ -59,6 +62,10 @@ class ReLU:
         # TODO: forward에서 저장한 self.mask를 이용해 gradient가 흐를 위치만 남기세요.
         dx = dout.copy()
         dx[self.mask] = 0
+        
+        # print("ReLU.backward()에서 dx.shape")
+        # print(dx.shape)
+        
         
         return dx
         raise NotImplementedError("ReLU.backward를 구현하세요.")

@@ -50,8 +50,16 @@ class Affine:
         """
         # TODO 1: backward에서 다시 써야 하므로 입력 x를 self.x에 저장하세요.
         self.x = x
+        # print("x_batch에서 x.shape")
+        # print(x.shape)
         # TODO 2: x @ W + b 를 계산해 반환하세요. b는 broadcasting으로 모든 행에 더해집니다.
-        return np.dot(x, self.W) + self.b
+        
+        result = np.dot(x, self.W) + self.b
+        
+        # print("Affine.forward()에서 x.shape")
+        # print(result.shape)
+        
+        return result
         raise NotImplementedError("Affine.forward를 구현하세요.")
 
     def backward(self, dout):
@@ -76,6 +84,11 @@ class Affine:
         self.db = np.sum(dout, axis = 0)
         # TODO 3: dx를 계산해 반환하세요.
         dx = np.dot(dout, self.W.T)
+        
+        # print("Affine.backward()에서 dW, db, dx .shape")
+        # print(self.dW.shape)
+        # print(self.db.shape)
+        # print(dx.shape)
         
         return dx
         raise NotImplementedError("Affine.backward를 구현하세요.")

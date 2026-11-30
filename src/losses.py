@@ -63,7 +63,13 @@ class SoftmaxWithLoss:
         
         # 4)
         batch_size = y_prob.shape[0]
-        return -np.mean(np.log(np.clip(y_prob[np.arange(batch_size), y_true], 1e-7, 1.0)))
+        
+        result = -np.mean(np.log(np.clip(y_prob[np.arange(batch_size), y_true], 1e-7, 1.0)))
+        
+        # print("SoftmaxWithLoss.forward()에서 scalar")
+        # print(result)
+        
+        return result
         
         raise NotImplementedError("SoftmaxWithLoss.forward를 구현하세요.")
 
@@ -91,9 +97,13 @@ class SoftmaxWithLoss:
         # 2)
         batch_size = self.y_true.shape[0]
         y_prob[np.arange(batch_size), self.y_true] -= 1
+        # y_prob -= self.y_true  형상이 다르고 브로드캐스트로 계산 불가
         
         # 3)
         dx = y_prob / batch_size
+        
+        # print("SoftmaxWithLoss.backward()에서 dx.shape")
+        # print(dx.shape)
         
         return dx
         raise NotImplementedError("SoftmaxWithLoss.backward를 구현하세요.")
