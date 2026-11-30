@@ -25,6 +25,22 @@ class SoftmaxWithLoss:
     def __init__(self):
         self.y_prob = None
         self.y_true = None
+    
+    def softmax(self,a):
+        a=a-np.max(a,axis=1,keepdims=True)
+        exp_a=np.exp(a)
+        sum_exp_a=np.sum(exp_a,axis=1,keepdims=True)
+        return exp_a/sum_exp_a
+    
+    def cross_entropy_error(self,y,t):
+        batch_size=y.shape[0]
+        correct_prob = y[np.arange(batch_size), t]
+        return -np.mean(np.log(np.clip(correct_prob,1e-7,1.0)))
+
+    # def cross_entropy_error(self, y, t):
+    #     batch_size = y.shape[0]
+    #     correct_prob = y[np.arange(batch_size), t]
+    #     return -np.mean(np.log(np.clip(correct_prob, 1e-7, 1.0)))
 
     def forward(self, logits, y_true):
         """
@@ -50,7 +66,11 @@ class SoftmaxWithLoss:
         검증: 모든 logits가 0이면 확률이 모두 1/10이므로 손실은 ln(10) = 2.3026 이 됩니다.
         """
         # TODO: 위 1~4 순서대로 구현하세요.
-        raise NotImplementedError("SoftmaxWithLoss.forward를 구현하세요.")
+        self.y_true=y_true
+        self.y_prob=self.softmax(logits)
+        self.loss = self.cross_entropy_error(self.y_prob,self.y_true)
+        return self.loss
+
 
     def backward(self):
         """
@@ -69,4 +89,7 @@ class SoftmaxWithLoss:
         검증: dx의 전체 합은 0에 가까워야 합니다. 왜 그런지 설명할 수 있어야 합니다.
         """
         # TODO: 위 1~3 순서대로 구현하세요.
-        raise NotImplementedError("SoftmaxWithLoss.backward를 구현하세요.")
+        batch_size=self.y_true.shape[0]
+        dx=self.y_prob.copy()
+        dx[np.arange(batch_size),self.y_true]-=1
+        return dx/batch_size

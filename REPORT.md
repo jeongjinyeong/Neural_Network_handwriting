@@ -13,58 +13,59 @@
 실제 실행한 batch의 shape를 채우세요.
 
 ```text
-x_batch                       (B, 784)
--> Affine 1                   (B, H)
--> ReLU                       (B, H)
--> Affine 2 / logits          (B, 10)
+x_batch                       (128, 784)
+-> Affine 1                   (2, 3)
+-> ReLU                       (128 128)
+-> Affine 2 / logits          (128, 10)
 -> SoftmaxWithLoss            scalar
 
 loss
--> dlogits                    (B, 10)
--> Affine 2 backward          dW2 / db2 / dx
--> ReLU backward              (B, H)
--> Affine 1 backward          dW1 / db1 / dx
+-> dlogits                    (128, 10)
+-> Affine 2 backward          (128, 10) / (10,) / (128, 128)
+-> ReLU backward              (128, 128)
+-> Affine 1 backward         (784, 128)/  (128,) / (128, 784)
 -> optimizer update
 ```
 
 `Forward -> Loss -> Backward -> Update`가 이 순서여야 하는 이유를 설명하세요.
-
+Forward를 통해 예측값을 구하고,LOSS를 통해 예측값과 실제 정답의 차이를 측정한다. 이후 Backward를 통해 손실에 대한 각 가중치와 편향의 기울기를 구하고 ,Update 단계에서 이를 이용하여 파라미터를 갱신한다.이를 이용하여 파라미터를 갱신한다. 각 단계에서 이전 단계의 결과를 필요로 하기 때문에 해당순서로 진행해야 한다.
 ## 2. 핵심 구현
 
 ### 2.1 Affine
 
-- `x @ W + b`에서 각 배열의 shape:
-- `dW = x.T @ dout`이 되는 이유:
-- `db`를 batch 방향으로 합산하는 이유:
-- forward 입력을 저장해야 하는 이유:
+- `x @ W + b`에서 각 배열의 shape: x는 (B,input_dim),W는 (input_dim,output_dim), b는 (output_dim,) 출력값은(B,output_dim)이다.
+- `dW = x.T @ dout`이 되는 이유: 가중치 W에 대한 미분값을 구하기 위해 순전파 당시 입력값 x를 사용하며 배치 전체의 기울기를 합산하고 W와 동일한 shape를 만들기 위해 x.T @dout을 계산한다.
+- `db`를 batch 방향으로 합산하는 이유: 배치내 모든 데이터가 동일한 편향 b을 공유하기 때문에 각 데이터에서 발생한 편향의 기울기를 배치방향으로 합산해야 하기때문이다.
+- forward 입력을 저장해야 하는 이유: 역전파 과정에서 가중치에 대한 기울기 dW= x.T@dout을 계산하려면 순전파 당시의 입력값 x가 필요하기 때문에 저장해야한다.
 
 ### 2.2 ReLU
 
-- forward에서 저장한 mask:
-- backward에서 gradient가 0이 되는 위치와 이유:
+- forward에서 저장한 mask:입력값이 0 이하인 위치를 True로 저장한다.ReLU는 0이하의 입력값을 0으로 출력하므로 역전파에서 해당위치를 확인하기 위해 mask를 저장한다.
+- backward에서 gradient가 0이 되는 위치와 이유: mask가 True인 위치에서 gradient가 0이된다. ReLU는 입력값이 음수일때 기울기가 0이고, 입력값이 0일때도 기울기를 0으로 처리하기 때문
 
 ### 2.3 SoftmaxWithLoss
 
-- logits와 확률의 차이:
-- max-shift를 적용한 이유:
-- 모든 logits가 같을 때 loss가 `ln(10)`인 이유:
-- gradient가 `(확률 - 정답 one-hot) / batch_size`가 되는 의미:
+- logits와 확률의 차이: logits: Affine 출력층에서 계산한 가공되지않은 점수 ,확률:logits에 Softmax를 적용하여 0~1사이로 변환하고 전체 합을 1로 만든값
+- max-shift를 적용한 이유:max-shfit의 목적은 수치적 안정성과 오퍼플로우 방지
+- 모든 logits가 같을 때 loss가 `ln(10)`인 이유: 모든 logits이 같으면 10개 클래스의 확률이 각각 0.1이되고, 교차 엔트로피 손실함수에 정답 확률을 대입하면 -ln(0.1)이 되기 때문이다.
+- gradient가 `(확률 - 정답 one-hot) / batch_size`가 되는 의미: 예측 확률과 실제 정답의 차이를 통해 오답의 점수는 낮추고 정답의 점수는 높이는 방향의 기울기를 구한다. 배치크기로 나누는 이유는
+배치 평균 손실에 대한 기울기를 계산하기 위해서이다.
 
 ### 2.4 SGD와 학습 루프
 
-- gradient 반대 방향으로 이동하는 이유:
-- 파라미터를 제자리에서 갱신해야 하는 이유:
-- 한 미니배치에서 실행한 네 단계:
+- gradient 반대 방향으로 이동하는 이유: Gradient는 손실 함수가 증가하는 방향을 나타내므로 반대방향으로 이동하여 손실을 감소시키기 위해서이다.
+- 파라미터를 제자리에서 갱신해야 하는 이유: 파라미터 딕셔너리와 Affine 계층이 동일한 배열을 참조하기 때문이다. 제자리에서 갱신하지 않으면 참조관계가 끊어져 변경된 파리미터가 affine계층에 반영되지 않기때문에
+- 한 미니배치에서 실행한 네 단계: batch-forward-loss-backward ->update
 
 ## 3. 검증 결과
 
 | 검증 | 실행 조건 | 결과 | 무엇을 확인했는가 |
 | --- | --- | --- | --- |
-| 작은 배열 단위 테스트 | 각 함수 |  | 값과 shape |
-| 초기 loss | `ln(10)`과 비교 |  | 출력층 forward |
-| gradient check | 최대 상대 오차 |  | backward 수학적 일치 |
-| 학습 Smoke | 인공 데이터 |  ->  | 네 단계 연결과 parameter 변화 |
-| 전체 테스트 | `pytest tests/ -v` |  | 전체 불변조건 |
+| 작은 배열 단위 테스트 | 각 함수 | 13 passed | 계산값과 shape의 일치 |
+| 초기 loss | `ln(10)`과 비교 |  	2.4359 / 2.3026| 초기 손실이 정상 범위에 있는지 확인 |
+| gradient check | 최대 상대 오차 | 	최대 상대 오차 0.0, 통과 | 수치 미분과 역전파 결과의 일치 |
+| 학습 Smoke | 인공 데이터 |  1.650 → 0.007 | 손실 감소 및 모든 파라미터의 변경 |
+| 전체 테스트 | `pytest tests/ -v` | 	36 passed (0.23초)  | 전체 불변조건 |
 
 인공 데이터 정확도 검사는 학습 연결을 확인하는 테스트일 뿐 MNIST 성능 목표가 아닙니다.
 
@@ -72,14 +73,14 @@ loss
 
 | 항목 | 값 |
 | --- | --- |
-| hidden size |  |
-| optimizer / learning rate |  |
-| epochs / batch size |  |
-| 파라미터 수 |  |
-| 첫 epoch loss |  |
-| 마지막 epoch loss |  |
-| 관찰한 정확도 |  |
-| 실행 시간 |  |
+| hidden size | 128  |
+| optimizer / learning rate | SGD, 0.1 |
+| epochs / batch size |10,128  |
+| 파라미터 수 | 101,770 |
+| 첫 epoch loss |	0.4561  |
+| 마지막 epoch loss | 	0.0903 |
+| 관찰한 정확도 | 	97.05% |
+| 실행 시간 |	약 3.0초  |
 
 정확도는 실행 상태를 관찰하기 위한 값이며 제출 통과 기준이 아닙니다. 학습 전후 예측이 어떻게 달라졌는지 한두 문장으로 적으세요.
 
@@ -93,11 +94,17 @@ loss
 ## 6. 참고와 AI 사용 기록
 
 | 출처 | 질문·참고 내용 | 내가 먼저 시도한 것 | 직접 검증한 방법 |
-| --- | --- | --- | --- |
+| AI |	Softmax와 Cross Entropy의 공식 유도 및 gradient 계산 | Softmax와 손실 함수 직접 구현| 	초기 loss 및 확률 합 확인 |
 | 교재 / 동료 / AI |  |  |  |
 
 ## 7. 회고
 
-- 이제 코드와 shape으로 설명할 수 있는 개념:
-- 아직 설명하기 어려운 개념:
-- 다시 구현한다면 먼저 확인할 것:
+- 이제 코드와 shape으로 설명할 수 있는 개념: 
+Affine 계층에서 입력값, 가중치, 편향의 shape와 행렬 곱셈 과정
+ReLU의 mask를 이용한 순전파와 역전파 과정
+Softmax를 통한 logits의 확률 변환
+Batch Size, Input Dimension, Output Dimension의 의미
+SGD의 파라미터 제자리 갱신과 그 필요성
+Forward → Loss → Backward → Update의 전체 학습 흐름
+- 아직 설명하기 어려운 개념:공식들의 수학적 유도과정(Softmax,Cross Entropy)
+- 다시 구현한다면 먼저 확인할 것: 순전파와 역전파의 계산식을 이해한 후 구현한다.
