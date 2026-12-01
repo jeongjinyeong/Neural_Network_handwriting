@@ -1,168 +1,74 @@
-# NumPy로 만든 2층 신경망 — 손글씨 숫자 인식
+# NumPy로 만든 2층 신경망
 
-| 결과 요약          |                                                    |
-| -------------- | -------------------------------------------------- |
-| 전체 테스트         | **36 / 36 통과** (`python tools/selfcheck.py --all`) |
-| gradient check | **통과** (MNIST 훈련 샘플 8개, 허용 1e-6)                     |
-| MNIST 테스트 정확도  | **9.87% → 97.05%** (10에폭)               |
+MNIST 손글씨 숫자를 분류한다. 학습 루프를 구현하고 배치 정규화가 훈련 손실과 분류 정확도에 미치는 영향을 비교했다.
 
----
+## 1. 학습 흐름과 함수 구현
 
-## 1. 전체 학습 흐름
+28×28 이미지를 784개 입력값으로 펼친다. 은닉층은 뉴런 128개로 구성한다. 출력층은 숫자 0부터 9까지의 점수 10개를 계산한다.
 
-```text
-           Forward                                   Loss
-x (B,784) ─► Affine1 ─► (B,128) ─► ReLU ─► (B,128) ─► Affine2 ─► logits (B,10) ─► SoftmaxWithLoss ─► loss (스칼라)
+미니배치마다 **Forward → Loss → Backward → Update**를 반복한다.
 
-           Backward
-dx ◄─ Affine1 ◄─ (B,128) ◄─ ReLU ◄─ (B,128) ◄─ Affine2 ◄─ dlogits (B,10) ◄─ SoftmaxWithLoss
-      dW1,db1                                 dW2,db2
+| 단계       | 동작                                              |
+| -------- | ----------------------------------------------- |
+| Forward  | 첫 번째 Affine, ReLU, 두 번째 Affine을 거쳐 출력 점수를 계산한다. |
+| Loss     | 출력 점수와 정답으로 배치 평균 손실을 계산한다.                     |
+| Backward | 손실에서 시작해 각 층의 기울기를 역순으로 계산한다.                   |
+| Update   | SGD로 매개변수를 갱신한다.                                |
 
-           Update
-W ← W − lr · dW   (모든 파라미터 W1, b1, W2, b2)
-```
+- **Affine**은 `x @ W + b`를 계산한다. 가중치의 기울기 `x.T @ dout`에 필요한 입력을 저장한다. 같은 편향을 모든 샘플에 더하므로 편향의 기울기는 배치 방향으로 합산한다. [구현](src/layers.py)
+- **ReLU**는 입력이 0 이하인 위치를 마스크에 저장한다. 순전파 출력과 역전파 기울기에서 같은 위치를 0으로 만든다. [구현](src/activations.py)
+- **SoftmaxWithLoss**는 출력 점수를 확률로 바꾸고 평균 교차 엔트로피를 계산한다. 지수 계산의 오버플로를 막기 위해 각 샘플의 최댓값을 뺀다. 역전파에서는 정답 위치의 확률에서 1을 빼고 전체를 배치 크기로 나눈다. [구현](src/losses.py)
+- **SGD**는 `params[key] -= lr * grads[key]`로 매개변수를 제자리에서 갱신한다. 각 층은 매개변수 딕셔너리와 같은 배열을 공유한다. [구현](src/optimizers.py)
 
-한 미니배치마다 이 네 단계를 순서대로 실행합니다 ([src/training.py](src/training.py)).
+첫 번째 Affine과 ReLU 사이에 배치 정규화를 넣을 수 있다. 학습 중에는 미니배치에서 은닉층 특성별 평균과 분산을 구한다. 이 통계로 ReLU에 들어갈 값을 정규화한다.
 
-| 단계 | 하는 일 | 순서가 이래야 하는 이유 |
-| --- | --- | --- |
-| Forward | 입력으로 logits 계산 | 예측이 있어야 손실을 잴 수 있음 |
-| Loss | 예측이 정답에서 얼마나 먼지 측정 | backward의 출발점(dlogits)이 됨 |
-| Backward | chain rule로 각 파라미터의 gradient 계산 | forward에서 저장한 값(x, mask, 확률)을 사용 |
-| Update | gradient 반대 방향으로 파라미터 이동 | 갱신된 파라미터로 다음 배치를 학습 |
+## 2. 기본 SGD에서 배치 정규화 비교
 
----
+배치 정규화만 바꿨을 때 훈련 손실이 어떻게 달라지는지 확인했다. SGD와 학습률 0.1을 고정했다. 초기 가중치와 미니배치 순서도 맞췄다.
 
-## 2. 직접 구현한 부분
+모든 실험은 같은 훈련 데이터 54,000장과 검증 데이터 6,000장을 사용했다. 배치 크기는 128이고 학습은 10에포크 동안 진행했다. 테스트 데이터는 최종 평가에 사용했다.
 
-| 커밋 | 파일 | 구현 |
-| --- | --- | --- |
-| `897122f` | [src/layers.py](src/layers.py) | `Affine.forward / backward` |
-| `897122f` | [src/activations.py](src/activations.py) | `ReLU.forward / backward` |
-| `897122f` | [src/losses.py](src/losses.py) | `SoftmaxWithLoss.forward / backward` |
-| `583f4a3` | [src/optimizers.py](src/optimizers.py) | `SGD.update` |
-| `63a821f` | [src/training.py](src/training.py) | `train()`의 Forward → Loss → Backward → Update 연결 |
+![기본 SGD에서 배치 정규화 On과 Off의 훈련 손실](docs/images/output_SGD_0.1.png)
 
-`TwoLayerNet`, 데이터 로딩, 미니배치, Adam, BatchNorm, Dropout, gradient check, 평가 코드는 과제에서 제공된 코드입니다.
+| 배치 정규화 | 첫 에포크 훈련 손실 | 마지막 에포크 훈련 손실 |
+| --- | ---: | ---: |
+| On | 0.3375 | 0.0529 |
+| Off | 0.4731 | 0.0952 |
 
-### 2.1 Affine — `y = x·W + b`
+배치 정규화를 켠 모델은 첫 에포크부터 훈련 손실이 더 낮았다. 10번째 에포크에서도 더 낮은 손실에 도달했다.
 
-| | forward | backward |
-| --- | --- | --- |
-| 식 | `out = x @ W + b` | `dW = xᵀ @ dout`, `db = Σ_batch dout`, `dx = dout @ Wᵀ` |
-| shape | `(B,784) @ (784,128) + (128,) → (B,128)` | `dW (784,128)`, `db (128,)`, `dx (B,784)` |
+## 3. 옵티마이저와 학습률 탐색
 
-- **x를 저장하는 이유**: `dW`를 구하려면 forward 때의 입력 `x`가 필요합니다.
-- **db를 batch 방향으로 더하는 이유**: 같은 `b`가 배치의 모든 샘플에 더해졌으므로, 각 샘플에서 온 gradient를 모두 합쳐야 합니다.
-- **확인 규칙**: gradient의 shape는 항상 원래 값의 shape와 같습니다. (`dW ↔ W`, `db ↔ b`, `dx ↔ x`)
+배치 정규화를 켠 상태에서 검증 정확도가 가장 높은 조합을 찾았다. 0.001~0.1 범위에서 로그 균등 분포로 학습률 10개를 뽑았다. 같은 학습률을 SGD와 Adam에 적용했다. 20개 모델은 각각 같은 초기 가중치에서 출발했다.
 
-### 2.2 ReLU — `max(0, x)`
+![SGD와 Adam의 학습률 조합 20개를 검증 정확도 순으로 배치한 훈련 손실 그래프](docs/images/output_rand.png)
 
-- forward: `x <= 0`인 **위치**를 True/False mask로 저장하고, 원본을 복사한 배열에서 그 위치를 0으로 바꿉니다.
-- backward: 같은 mask 위치의 gradient를 0으로 막습니다.
-- **mask를 재사용할 수 있는 이유**: 입력이 음수인 위치는 기울기가 0입니다. 입력이 정확히 0인 지점은 미분이 정의되지 않아 이 구현에서는 기울기를 0으로 처리합니다.
+각 패널의 곡선은 훈련 손실이다. 패널은 10번째 에포크의 검증 정확도가 높은 순서로 배치했다. 왼쪽 위의 **Adam, 학습률 0.01634**가 검증 정확도 **97.35%**로 1위였다.
 
-### 2.3 SoftmaxWithLoss — softmax와 cross entropy
+## 4. 1위 설정에서 배치 정규화 비교
 
-```text
-forward : p = softmax(logits − 행별 최댓값)       각 행의 합 = 1
-          loss = −mean( log( clip(p[정답], 1e-7, 1) ) )
-backward: dlogits = (p − one_hot(정답)) / B
-```
+기본 SGD에서 본 차이가 선정한 Adam 설정에서도 나타나는지 확인했다. 옵티마이저와 학습률을 고정했다. 배치 정규화를 켠 모델은 탐색 결과를 재사용했다. 끈 모델은 같은 초기 가중치와 미니배치 순서로 새로 학습했다.
 
-- **logits와 확률**: logits는 정규화되지 않은 점수이고, softmax를 거쳐야 합이 1인 확률이 됩니다.
-- **max를 빼는 이유**: `exp`에 큰 값이 들어가면 오버플로가 나기 때문입니다. 모든 값에서 같은 수를 빼도 softmax 결과는 같습니다.
-- **모든 logits가 같으면 loss = ln(10)인 이유**: 10개 클래스의 확률이 모두 1/10이 되므로 `−log(1/10) = ln(10) ≈ 2.3026`입니다.
-- **`clip`을 쓴 이유**: `log(p + 1e-7)`처럼 값을 더하면 backward 식과 조금 달라져서 gradient check에서 실패할 수 있습니다.
-- **`(p − one_hot) / B`의 의미**: 정답 클래스는 확률을 올리고 나머지는 내리는 방향이며, 틀릴수록 gradient가 커집니다. 각 행의 합이 `1 − 1 = 0`이므로 dlogits 전체 합도 0입니다. (실측 `−1.2e-18`)
-- **one-hot 없이 구현**: `p[np.arange(B), y_true] -= 1`처럼 정답 위치에서만 1을 뺐습니다.
+![1위 Adam 설정에서 배치 정규화 On과 Off의 훈련 손실](docs/images/output_best1.png)
 
-### 2.4 SGD와 학습 루프
+10번째 에포크의 훈련 손실은 배치 정규화를 켰을 때 **0.0263**, 껐을 때 **0.0820**이었다.
 
-```python
-for key in params:
-    params[key] -= lr * grads[key]     # 제자리(in-place) 갱신
-```
+| 설정 | 배치 정규화 On 테스트 정확도 | 배치 정규화 Off 테스트 정확도 | 차이 |
+| --- | ---: | ---: | ---: |
+| 기본 SGD, 학습률 0.1 | 97.47% | 96.89% | +0.58%p |
+| 1위 Adam, 학습률 0.01634 | 97.53% | 96.41% | +1.12%p |
 
-- **제자리 갱신이어야 하는 이유**: 레이어가 `params` dict와 **같은 배열을 공유**합니다. `params[key] = ...`처럼 새 배열을 대입하면 레이어의 가중치는 바뀌지 않습니다.
+두 설정 모두 배치 정규화를 켰을 때 같은 에포크 수에서 훈련 손실이 더 낮았다. 테스트 정확도도 두 설정에서 모두 높았다. 이 비교는 고정된 초기화 조건에서 에포크별 손실을 측정했다.
 
----
+## 실행과 검증
 
-## 3. 검증 결과
-
-| 검증 | 실행 조건 | 결과 | 확인한 것 |
-| --- | --- | --- | --- |
-| 단위 테스트 | `pytest tests/` | 36 passed | 각 함수의 값과 shape |
-| 초기 loss | logits 전부 0 | `ln(10) = 2.3026` | 출력층 forward |
-| gradient check | 은닉층 16, MNIST 훈련 샘플 8개, 기본 `atol=1e-8` | 통과 (노트북 저장 출력: 최대 상대 오차 0.0) | backward가 수치 미분과 일치 |
-| Synthetic Smoke | 노트북 인공 데이터, Adam 0.001, 5에폭 | loss 1.650 → 0.007, 모든 파라미터 변경 | 네 단계가 제대로 연결됨 |
-| 전체 점검 | `python tools/selfcheck.py --all` | 통과 + shape trace 정상 | 전체 흐름 |
-
----
-
-## 4. MNIST baseline
-
-| 항목 | 값 |
-| --- | --- |
-| 구조 | 784 → 128 → ReLU → 10 |
-| optimizer / learning rate | SGD / 0.1 |
-| epochs / batch size | 10 / 128 |
-| 파라미터 수 | 101,770 |
-| loss | 0.4561 → **0.0903** |
-| 테스트 정확도 | 9.87% (학습 전) → **97.05%** |
-| 실행 시간 | 27.2초 (REPORT.md 기록) |
-
-epoch별 loss: `0.456 → 0.248 → 0.199 → 0.168 → 0.146 → 0.130 → 0.117 → 0.107 → 0.098 → 0.090`
-
-학습 전후 예측 비교 (테스트 앞 10장):
-
-```text
-정답     : 7 2 1 0 4 1 4 9 5 9
-학습 전  : 3 2 2 3 2 2 2 2 1 0
-학습 후  : 7 2 1 0 4 1 4 9 6 9    ← 10장 중 9장 정답 (5를 6으로 오인)
-```
-
----
-
-## 5. 막혔던 지점과 해결
-
-**1. 나눗셈 노드의 역전파** (시그모이드 계층)
-- 처음 가설: 나눗셈을 역수와 곱셈으로 바꾸고, 곱셈 노드처럼 "두 입력을 서로 바꿔서" 곱해 넘긴다.
-- 실제로는 노드마다 **편미분**을 구해서 하류로 넘겨야 했습니다. chain rule을 노드 단위로 적용하면서 해결했습니다.
-
-**2. `SoftmaxWithLoss.backward`의 shape 불일치**
-- 증상: `y_prob - y_true`에서 `y_prob (8,10)`와 `y_true (8,)`의 shape가 달랐습니다.
-- 시도 1: `np.eye(10)[y_true]`로 one-hot을 만든다. 동작은 하지만 잘 모르는 방식이었습니다.
-- 해결: `grad[np.arange(B), y_true] -= 1`로 정답 위치에서만 1을 빼고 테스트로 검증했습니다.
-- 확인한 값: 첫 샘플의 정답 번호는 5였습니다. 배치 크기로 나누기 전에 확률 복사본의 5번 열만 `0.0747 → -0.9253`으로 바뀌었습니다.
-
----
-
-## 6. 실행 방법
+[실험 노트북](mnist_lab.ipynb)에서 환경 설정, 데이터 로딩, 실험 셀을 순서대로 실행한다. 로컬에서는 프로젝트 루트에서 아래 명령을 실행한다.
 
 ```bash
-pip install -r requirements.txt     # numpy, matplotlib, pytest
-python download_mnist.py            # data/mnist.npz 다운로드
-
-python tools/selfcheck.py --all     # 전체 테스트 + shape trace
-pytest tests/ -v                    # 테스트만 실행
+python -m pip install -r requirements.txt
+python download_mnist.py
+python -m pytest tests/ -q
+python tools/selfcheck.py --all
 ```
 
-실험 과정은 [mnist_lab.ipynb](mnist_lab.ipynb)에 있습니다. 모든 명령은 프로젝트 루트에서 실행합니다.
-
-## 7. 프로젝트 구조
-
-```text
-src/
-  layers.py        Affine (구현), BatchNorm·Dropout (제공)
-  activations.py   ReLU (구현)
-  losses.py        SoftmaxWithLoss (구현)
-  optimizers.py    SGD (구현), Adam (제공)
-  training.py      train() 연결 (구현), gradient_check·evaluate (제공)
-  network.py       TwoLayerNet (제공)
-  data.py          load_mnist (제공)
-tests/             함수별 단위 테스트, gradient check, 학습 smoke 테스트
-tools/selfcheck.py Day별 / 전체 점검 도구
-REPORT.md          구현 판단과 검증 보고서
-LEARNING_LOG.md    일별 학습 기록
-```
+수치 미분으로 역전파를 검증했다. 구현 과정과 검증 기록은 [보고서](REPORT.md)와 [학습 기록](LEARNING_LOG.md)에 정리했다.
